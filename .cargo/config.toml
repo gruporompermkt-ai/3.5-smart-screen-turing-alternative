@@ -1,0 +1,5 @@
+# O montador padrão do Rust GNU não encontra arquivos em pastas com acento, como C:\Users\João.
+# O LLD, que vem junto com o Rust, encontra.
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"
+rustflags = ["-Clinker-flavor=ld.lld", "-Clink-self-contained=yes"]
