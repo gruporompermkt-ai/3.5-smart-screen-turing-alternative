@@ -1,19 +1,15 @@
-# Telinha
+# 3.5 Smart Screen: alternativa ao programa da Turing
 
-**Um painel vivo para a telinha USB Turing de 3,5" no Windows.** O céu acompanha o sol da sua
-cidade, chove no vidro quando chove lá fora, e a tela muda sozinha quando você abre um jogo ou entra
-em uma call do Discord.
+**Um painel vivo, grátis e de código aberto para a Turing Smart Screen de 3,5" (TURZX) no Windows.** O
+céu acompanha o sol da sua cidade, chove no vidro quando chove lá fora, e a tela muda sozinha quando
+você abre um jogo ou entra em uma call do Discord.
+
+**[Baixar para Windows](https://github.com/gruporompermkt-ai/3.5-smart-screen-turing-alternative/releases/latest)** · [Como instalar](#instalar) · [English](#english)
 
 ![O mesmo painel ao amanhecer, ao meio-dia, no fim da tarde e à noite](imagens/dia.png)
 
-Feito em Rust, em um só arquivo de 2 MB. Substitui o UsbMonitor, o programa que vem com a telinha, sem
-instalar driver e sem precisar de administrador.
-
-> **English:** a living dashboard for the Turing 3.5" USB smart screen (`USB35INCHIPSV2`) on Windows,
-> written in Rust. The sky follows your local sun and weather, raindrops run down the glass when it
-> rains outside, and screens switch by themselves for games and Discord calls. Everything is edited in
-> a drag-and-drop page on localhost. No extra driver, no admin rights. The interface is in Portuguese.
-> MIT licensed.
+Entra no lugar do UsbMonitor, o programa que vem com a telinha, sem instalar driver e sem precisar de
+administrador. É feito em Rust, em um só arquivo de 2 MB, e no seu PC aparece com o nome **Telinha**.
 
 ## O que ele faz
 
@@ -31,7 +27,7 @@ instalar driver e sem precisar de administrador.
 ## Instalar
 
 1. Baixe o `Telinha-Instalador.exe` na página de
-   [versões](https://github.com/gruporompermkt-ai/telinha/releases/latest).
+   [versões](https://github.com/gruporompermkt-ai/3.5-smart-screen-turing-alternative/releases/latest).
 2. Feche o UsbMonitor, porque só um programa por vez usa a telinha.
 3. Abra o arquivo e clique em **Instalar**.
 
@@ -48,7 +44,11 @@ Para remover, use **Configurações > Aplicativos > Aplicativos instalados > Tel
 | Sistema | Windows 10 ou 11 de 64 bits. Testado no Windows 11 |
 | Placa de vídeo | NVIDIA. Sem uma, os dados de vídeo ficam vazios |
 
-Telinhas de outros tamanhos ou marcas não são atendidas.
+**Como saber se é a sua:** ela é vendida como Turing Smart Screen 3.5" ou TURZX e vem com o programa
+UsbMonitor. No Gerenciador de Dispositivos, fica em **Portas (COM e LPT)**, como "Dispositivo Serial USB".
+
+Telinhas de outros tamanhos ou marcas não são atendidas. Para elas, ou para Linux e macOS, veja o
+[turing-smart-screen-python](https://github.com/mathoudebine/turing-smart-screen-python).
 
 **A temperatura do processador não aparece.** O Windows não a informa a programas comuns: é preciso um
 driver de baixo nível, com administrador.
@@ -85,7 +85,7 @@ três minutos, e o editor mostra o passo a passo em **Discord**. O programa não
 ## Versão 0.1, light
 
 A primeira versão é um painel fixo, sem internet e configurado por um arquivo de texto. Continua no
-ramo [`light`](https://github.com/gruporompermkt-ai/telinha/tree/light), como base para aparelhos
+ramo [`light`](https://github.com/gruporompermkt-ai/3.5-smart-screen-turing-alternative/tree/light), como base para aparelhos
 simples.
 
 ## Desenvolver
@@ -119,6 +119,23 @@ desenvolvimento, a página é lida de `web/`: basta recarregar para ver uma muda
 | `src/install.rs`, `src/tray.rs` | instalação e ícone perto do relógio |
 
 O programa também aceita `--instalar` e `--desinstalar --sim`, que não perguntam nada.
+
+## English
+
+**3.5 Smart Screen** is a free, open-source alternative to UsbMonitor, the program that comes with the
+Turing Smart Screen 3.5" (TURZX, `USB35INCHIPSV2`). It is written in Rust, runs on Windows and is
+installed under the name *Telinha*. The interface is in Portuguese.
+
+- A live sky that follows the sun in your city, with real weather and raindrops on the glass
+- Screens that switch by themselves for games, Discord calls, running programs or the time of day
+- A drag-and-drop editor on localhost, with your own formulas and photos
+- No extra driver, no admin rights, no account
+
+**Install:** download `Telinha-Instalador.exe` from the [latest release](https://github.com/gruporompermkt-ai/3.5-smart-screen-turing-alternative/releases/latest),
+close UsbMonitor, open the file and click **Instalar**. The app is not code-signed, so Windows may warn
+you: choose **More info**, then **Run anyway**.
+
+**Limits:** only this 3.5" model, GPU data only for NVIDIA cards, and no CPU temperature.
 
 ## Licença
 

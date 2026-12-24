@@ -4,7 +4,7 @@ version = "2.0.0"
 edition = "2021"
 description = "Painel vivo para a telinha USB Turing de 3,5 polegadas: céu, clima, PC e Discord"
 license = "MIT"
-repository = "https://github.com/gruporompermkt-ai/telinha"
+repository = "https://github.com/gruporompermkt-ai/3.5-smart-screen-turing-alternative"
 
 [dependencies]
 fontdue = "0.9"
