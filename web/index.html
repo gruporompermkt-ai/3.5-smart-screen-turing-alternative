@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telinha</title>
+<link rel="icon" href="/icone.png">
+<link rel="stylesheet" href="/editor.css">
+</head>
+<body>
+<canvas id="ambient" width="24" height="16" aria-hidden="true"></canvas>
+
+<header class="top">
+  <div class="brand"><img src="/icone.png" alt="" width="28" height="28"><b>Telinha</b></div>
+  <div class="status" id="device-status" role="status"></div>
+  <div class="top-actions">
+    <span class="saved" id="saved" role="status"></span>
+    <button class="icon-button" id="undo" title="Desfazer (Ctrl+Z)" aria-label="Desfazer"></button>
+    <button class="icon-button" id="redo" title="Refazer (Ctrl+Y)" aria-label="Refazer"></button>
+  </div>
+</header>
+
+<nav class="rail" id="rail" aria-label="Seções"></nav>
+<aside class="panel" id="library" aria-label="Biblioteca"></aside>
+
+<main class="stage">
+  <div class="screens" id="screens" aria-label="Telas"></div>
+  <div class="bench" id="bench">
+    <div class="device" id="device">
+      <canvas id="live" width="480" height="320" aria-label="Imagem da telinha agora"></canvas>
+      <div class="grid" id="grid"></div>
+      <p class="watching-note" id="watching"></p>
+    </div>
+  </div>
+  <section class="simulator" id="simulator" aria-label="Ver em outra hora ou clima"></section>
+</main>
+
+<aside class="panel" id="properties" aria-label="Propriedades"></aside>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<div class="offline" id="offline" hidden>
+  <div class="offline-card">
+    <h2>O programa da Telinha está fechado</h2>
+    <p>Abra a <b>Telinha</b> pelo menu Iniciar. Esta página volta sozinha.</p>
+  </div>
+</div>
+<div class="offline" id="away" hidden>
+  <div class="offline-card">
+    <h2>O editor está aberto em outra janela</h2>
+    <p>Só uma janela por vez comanda a telinha.</p>
+    <div><button class="button main" type="button">Usar aqui</button></div>
+  </div>
+</div>
+<script src="/editor.js" type="module"></script>
+</body>
+</html>

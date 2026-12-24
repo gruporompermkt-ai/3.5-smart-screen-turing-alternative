@@ -4,7 +4,7 @@
 //! turing-smart-screen-python. Cada comando tem 6 bytes: quatro coordenadas de 10 bits e, no
 //! fim, o número do comando. Comando e imagem vão em gravações separadas, como na referência.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serialport::{FlowControl, SerialPort, SerialPortInfo, SerialPortType};
 use std::io::{self, Read, Write};
 use std::time::Duration;
@@ -16,9 +16,15 @@ const SET_ORIENTATION: u8 = 121;
 const DISPLAY_BITMAP: u8 = 197;
 
 /// Lado, em pontos, dos blocos comparados para descobrir o que mudou entre dois quadros.
-const TILE: usize = 16;
+pub const TILE: usize = 8;
+/// O que o cabo leva por segundo, medido na telinha de verdade.
+pub const BYTES_PER_SECOND: usize = 125_000;
+/// Tempo fixo que cada pedaço custa, convertido em bytes.
+const PATCH_COST: usize = 60;
+/// Diferença de cor, de 0 a 63, a partir da qual a mudança chama a atenção.
+const STRONG: u16 = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Posicao {
     EmPe = 0,
@@ -71,30 +77,30 @@ struct Patch {
     y1: usize,
 }
 
-/// Retângulos que mudaram de um quadro para o outro.
-fn changed(old: Option<&[u16]>, new: &[u16], w: usize, h: usize) -> Vec<Patch> {
-    let Some(old) = old else {
-        return vec![Patch { x0: 0, y0: 0, x1: w, y1: h }];
-    };
+/// A maior diferença entre as cores de dois pontos, de 0 a 63.
+fn difference(a: u16, b: u16) -> u16 {
+    let channel = |shift: u16, bits: u16| (a >> shift & bits).abs_diff(b >> shift & bits);
+    (channel(11, 31) * 2).max(channel(5, 63)).max(channel(0, 31) * 2)
+}
+
+/// Junta os blocos escolhidos em poucos retângulos.
+fn patches(chosen: &[bool], w: usize, h: usize) -> Vec<Patch> {
+    let columns = w.div_ceil(TILE);
     let (mut done, mut open) = (Vec::new(), Vec::<Patch>::new());
-    for y0 in (0..h).step_by(TILE) {
-        let y1 = (y0 + TILE).min(h);
-        let dirty = |x: usize| {
-            let end = (x + TILE).min(w);
-            (y0..y1).any(|y| old[y * w + x..y * w + end] != new[y * w + x..y * w + end])
-        };
+    for (row, line) in chosen.chunks(columns).enumerate() {
+        let (y0, y1) = (row * TILE, ((row + 1) * TILE).min(h));
         let mut current = Vec::new();
         let mut x = 0;
-        while x < w {
-            if !dirty(x) {
-                x += TILE;
+        while x < columns {
+            if !line[x] {
+                x += 1;
                 continue;
             }
-            let x0 = x;
-            while x < w && dirty(x) {
-                x += TILE;
+            let x0 = x * TILE;
+            while x < columns && line[x] {
+                x += 1;
             }
-            let x1 = x.min(w);
+            let x1 = (x * TILE).min(w);
             // Continua o retângulo da faixa de cima quando ele ocupa as mesmas colunas.
             let above = open.iter().position(|p| p.x0 == x0 && p.x1 == x1);
             let top = above.map_or(y0, |i| open.swap_remove(i).y0);
@@ -111,7 +117,10 @@ pub struct Lcd<P> {
     port: P,
     position: Option<Posicao>,
     brightness: Option<u8>,
-    shown: Option<Vec<u16>>,
+    /// O que está na telinha agora.
+    shown: Vec<u16>,
+    /// Há quantos quadros cada bloco espera para ser enviado.
+    waiting: Vec<u32>,
 }
 
 impl<P: Read + Write> Lcd<P> {
@@ -131,14 +140,14 @@ impl<P: Read + Write> Lcd<P> {
             return Err("Esta telinha é de 5\" ou 7\", e o programa só atende a de 3,5\".".into());
         }
         port.write_all(&command(SCREEN_ON, 0, 0, 0, 0)).map_err(broken)?;
-        Ok(Lcd { port, position: None, brightness: None, shown: None })
+        Ok(Lcd { port, position: None, brightness: None, shown: Vec::new(), waiting: Vec::new() })
     }
 
     pub fn configure(&mut self, position: Posicao, brightness: u8) -> io::Result<()> {
         if self.position != Some(position) {
             self.port.write_all(&orientation_packet(position))?;
             self.position = Some(position);
-            self.shown = None;
+            self.shown.clear();
         }
         if self.brightness != Some(brightness) {
             let level = brightness_level(brightness);
@@ -148,27 +157,72 @@ impl<P: Read + Write> Lcd<P> {
         Ok(())
     }
 
-    /// Mostra um quadro em RGB565, enviando só o que mudou. Devolve quantos bytes foram enviados.
-    pub fn draw(&mut self, frame: Vec<u16>) -> io::Result<usize> {
+    /// Mostra um quadro em RGB565, enviando só o que mudou e no máximo uns `budget` bytes. O mais
+    /// visível vai primeiro, e o resto fica para as próximas chamadas. Devolve quantos bytes
+    /// foram enviados: zero quando a telinha já mostra o quadro inteiro.
+    ///
+    /// `first` marca os blocos com movimento, que passam na frente. Vazio não marca nenhum.
+    pub fn draw(&mut self, frame: &[u16], first: &[bool], budget: usize) -> io::Result<usize> {
         let (w, h) = self.position.expect("configure vem antes de draw").size();
         let (w, h) = (usize::from(w), usize::from(h));
         assert_eq!(frame.len(), w * h, "quadro com tamanho errado");
+        let columns = w.div_ceil(TILE);
+        if self.shown.len() != frame.len() {
+            // Não se sabe o que está na telinha: considera tudo diferente.
+            self.shown = frame.iter().map(|p| !p).collect();
+            self.waiting = vec![0; columns * h.div_ceil(TILE)];
+        }
+
+        let mut dirty = Vec::new();
+        for (i, waiting) in self.waiting.iter_mut().enumerate() {
+            let (x0, y0) = (i % columns * TILE, i / columns * TILE);
+            let x1 = (x0 + TILE).min(w);
+            let mut worst = 0;
+            for y in y0..(y0 + TILE).min(h) {
+                let (old, new) = (&self.shown[y * w + x0..y * w + x1], &frame[y * w + x0..y * w + x1]);
+                if old != new {
+                    worst = old.iter().zip(new).map(|(a, b)| difference(*a, *b)).fold(worst, u16::max);
+                }
+            }
+            *waiting = if worst > 0 { *waiting + 1 } else { 0 };
+            if worst > 0 {
+                // Empates seguem em diagonal, para uma troca de tela parecer uma cortina.
+                let sweep = i % columns + i / columns * 2;
+                let moving = first.get(i).copied().unwrap_or(false);
+                dirty.push((!moving, worst < STRONG, u32::MAX - *waiting, sweep, i));
+            }
+        }
+        dirty.sort_unstable();
+
+        let mut chosen = vec![false; self.waiting.len()];
+        let mut cost = 0;
+        for (still, .., i) in dirty {
+            let tile = TILE * TILE * 2 + PATCH_COST / 3;
+            // O movimento usa até 80% do limite, para o resto da imagem também chegar.
+            if cost + tile > if still { budget } else { budget / 5 * 4 } {
+                continue;
+            }
+            cost += tile;
+            chosen[i] = true;
+            self.waiting[i] = 0;
+        }
 
         let mut sent = 0;
-        for p in changed(self.shown.as_deref(), &frame, w, h) {
+        for p in patches(&chosen, w, h) {
             let last = ((p.x1 - 1) as u16, (p.y1 - 1) as u16);
             let head = command(DISPLAY_BITMAP, p.x0 as u16, p.y0 as u16, last.0, last.1);
             self.port.write_all(&head)?;
-            let pixels: Vec<u8> = (p.y0..p.y1)
-                .flat_map(|y| &frame[y * w + p.x0..y * w + p.x1])
-                .flat_map(|px| px.to_le_bytes())
-                .collect();
+            let mut pixels = Vec::with_capacity((p.x1 - p.x0) * (p.y1 - p.y0) * 2);
+            for y in p.y0..p.y1 {
+                let line = y * w + p.x0..y * w + p.x1;
+                pixels.extend(frame[line.clone()].iter().flat_map(|px| px.to_le_bytes()));
+                self.shown[line.clone()].copy_from_slice(&frame[line]);
+            }
             for chunk in pixels.chunks(w * 8) {
                 self.port.write_all(chunk)?;
             }
             sent += head.len() + pixels.len();
         }
-        self.shown = Some(frame);
         Ok(sent)
     }
 }
@@ -214,12 +268,6 @@ pub fn connect(wanted: &str) -> Result<(String, Lcd<Box<dyn SerialPort>>), Strin
 #[cfg(test)]
 pub mod tests {
     use super::*;
-
-    impl<P> Lcd<P> {
-        pub fn into_port(self) -> P {
-            self.port
-        }
-    }
 
     /// Telinha de mentira: entende os mesmos bytes e guarda a imagem que apareceria.
     #[derive(Default)]
@@ -322,32 +370,67 @@ pub mod tests {
             assert_eq!(lcd.port.level, Some(191));
 
             let mut frame: Vec<u16> = (0..480 * 320u32).map(|i| (i * 7) as u16).collect();
-            assert_eq!(lcd.draw(frame.clone()).unwrap(), 6 + 480 * 320 * 2);
+            assert_eq!(lcd.draw(&frame, &[], usize::MAX).unwrap(), 6 + 480 * 320 * 2);
             assert_eq!(lcd.port.screen, frame);
 
             // Quadro igual não gera tráfego.
-            assert_eq!(lcd.draw(frame.clone()).unwrap(), 0);
+            assert_eq!(lcd.draw(&frame, &[], usize::MAX).unwrap(), 0);
 
             // Mudanças espalhadas, inclusive nos cantos, chegam certas e custam pouco.
             let end = frame.len() - 1;
             for i in [0, 319, 320, 479, 480, 50_000, 50_001, 77_777, end - 400, end] {
                 frame[i] = !frame[i];
             }
-            let sent = lcd.draw(frame.clone()).unwrap();
-            assert!(sent > 0 && sent < 10_000, "enviou {sent} bytes");
+            let sent = lcd.draw(&frame, &[], usize::MAX).unwrap();
+            assert!(sent > 0 && sent < 2_000, "enviou {sent} bytes");
             assert_eq!(lcd.port.screen, frame);
             assert!(!lcd.port.is_waiting(), "ficou imagem pela metade");
         }
     }
 
     #[test]
-    fn faixas_iguais_viram_um_retangulo_so() {
-        let old = vec![0u16; 64 * 64];
-        let mut new = old.clone();
-        for y in 20..60 {
-            new[y * 64 + 20] = 1;
+    fn respeita_o_limite_e_mostra_primeiro_o_que_chama_atencao() {
+        let mut lcd = Lcd::start(FakeLcd::default()).unwrap();
+        lcd.configure(Posicao::Deitada, 40).unwrap();
+        let mut frame = vec![0x4208u16; 480 * 320];
+        let (mut calls, budget) = (0, 12_000);
+        while lcd.draw(&frame, &[], budget).map(|sent| assert!(sent <= budget)).is_ok() {
+            calls += 1;
+            if lcd.port.screen == frame {
+                break;
+            }
+            assert!(calls < 40, "a tela nunca fica pronta");
         }
-        assert_eq!(changed(Some(&old), &new, 64, 64), [Patch { x0: 16, y0: 16, x1: 32, y1: 64 }]);
+        // O fundo inteiro muda um tom e um número muda de verdade, no canto oposto.
+        frame.iter_mut().for_each(|p| *p += 1);
+        let number = 300 * 480 + 460;
+        frame[number] = 0xFFFF;
+        lcd.draw(&frame, &[], budget).unwrap();
+        assert_eq!(lcd.port.screen[number], 0xFFFF, "o número esperou o fundo");
+        assert_ne!(lcd.port.screen, frame);
+        // Mesmo com novidades a cada quadro, o fundo termina de chegar.
+        for i in 0..60 {
+            frame[number] = if i % 2 == 0 { 0 } else { 0xFFFF };
+            lcd.draw(&frame, &[], budget).unwrap();
+        }
+        assert_eq!(lcd.port.screen, frame);
+
+        // Com a tela inteira mudando, o que está em movimento chega já no primeiro quadro.
+        frame.iter_mut().for_each(|p| *p = !*p);
+        let mut first = vec![false; 60 * 40];
+        first[39 * 60 + 59] = true;
+        lcd.draw(&frame, &first, budget).unwrap();
+        assert_eq!(lcd.port.screen.last(), frame.last());
+    }
+
+    #[test]
+    fn faixas_iguais_viram_um_retangulo_so() {
+        let mut chosen = vec![false; 64];
+        for row in 2..7 {
+            chosen[row * 8 + 2] = true;
+            chosen[row * 8 + 3] = true;
+        }
+        assert_eq!(patches(&chosen, 64, 64), [Patch { x0: 16, y0: 16, x1: 32, y1: 56 }]);
     }
 
     #[test]

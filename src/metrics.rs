@@ -3,11 +3,10 @@
 //! Usa só o que já vem no Windows (contadores de desempenho) e no driver oficial da NVIDIA
 //! (nvml.dll). Não instala driver nem precisa de administrador.
 
-use crate::config::Config;
 use std::ffi::{c_char, c_void, CStr};
 use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::SYSTEMTIME;
-use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW};
 use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
@@ -25,8 +24,8 @@ const PDH_FMT_NOCAP100: u32 = 0x8000;
 #[derive(Clone, Debug, Default)]
 pub struct Sample {
     pub cpu: Option<f32>,
-    /// Uso do núcleo mais ocupado, em %.
-    pub busiest_core: Option<f32>,
+    /// Uso de cada núcleo, em %.
+    pub cores: Vec<f32>,
     pub cpu_mhz: Option<f32>,
     /// Usado e total, em bytes.
     pub ram: Option<(u64, u64)>,
@@ -34,6 +33,8 @@ pub struct Sample {
     pub disks: Vec<Disk>,
     /// Bytes por segundo recebidos e enviados.
     pub net: Option<(f32, f32)>,
+    /// Conexões de rede do PC, para escolher no editor.
+    pub net_names: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -42,6 +43,10 @@ pub struct GpuSample {
     pub usage: Option<f32>,
     pub temperature: Option<f32>,
     pub watts: Option<f32>,
+    /// Maior consumo permitido, em watts.
+    pub watts_limit: Option<f32>,
+    pub mhz: Option<f32>,
+    pub fan: Option<f32>,
     pub vram: Option<(u64, u64)>,
 }
 
@@ -51,6 +56,8 @@ pub struct Disk {
     /// Tempo ocupado, em %: o mesmo número do Gerenciador de Tarefas.
     pub busy: f32,
     pub bytes_per_sec: f32,
+    /// Livre e total, em bytes.
+    pub space: Option<(u64, u64)>,
 }
 
 /// Texto no formato que as funções do Windows esperam.
@@ -143,6 +150,10 @@ struct Nvml {
     memory: unsafe extern "C" fn(Device, *mut [u64; 5]) -> i32,
     temperature: unsafe extern "C" fn(Device, u32, *mut u32) -> i32,
     power: unsafe extern "C" fn(Device, *mut u32) -> i32,
+    /// Estes faltam em algumas placas e drivers antigos.
+    clock: Option<unsafe extern "C" fn(Device, u32, *mut u32) -> i32>,
+    fan: Option<unsafe extern "C" fn(Device, *mut u32) -> i32>,
+    limit: Option<unsafe extern "C" fn(Device, *mut u32) -> i32>,
 }
 
 impl Nvml {
@@ -156,6 +167,11 @@ impl Nvml {
             macro_rules! function {
                 ($name:literal) => {
                     std::mem::transmute(GetProcAddress(dll, concat!($name, "\0").as_ptr())?)
+                };
+            }
+            macro_rules! optional {
+                ($name:literal) => {
+                    std::mem::transmute(GetProcAddress(dll, concat!($name, "\0").as_ptr()))
                 };
             }
             let init: unsafe extern "C" fn() -> i32 = function!("nvmlInit_v2");
@@ -177,12 +193,16 @@ impl Nvml {
                 memory: function!("nvmlDeviceGetMemoryInfo_v2"),
                 temperature: function!("nvmlDeviceGetTemperature"),
                 power: function!("nvmlDeviceGetPowerUsage"),
+                clock: optional!("nvmlDeviceGetClockInfo"),
+                fan: optional!("nvmlDeviceGetFanSpeed"),
+                limit: optional!("nvmlDeviceGetEnforcedPowerLimit"),
             })
         }
     }
 
     fn read(&self) -> GpuSample {
         let (mut usage, mut celsius, mut milliwatts) = ([0; 2], 0, 0);
+        let (mut mhz, mut fan, mut limit) = (0, 0, 0);
         let mut memory = [NVML_MEMORY_V2, 0, 0, 0, 0];
         unsafe {
             GpuSample {
@@ -192,6 +212,12 @@ impl Nvml {
                     .then_some(celsius as f32),
                 watts: ((self.power)(self.device, &mut milliwatts) == 0)
                     .then_some(milliwatts as f32 / 1000.0),
+                watts_limit: self
+                    .limit
+                    .filter(|f| f(self.device, &mut limit) == 0)
+                    .map(|_| limit as f32 / 1000.0),
+                mhz: self.clock.filter(|f| f(self.device, 0, &mut mhz) == 0).map(|_| mhz as f32),
+                fan: self.fan.filter(|f| f(self.device, &mut fan) == 0).map(|_| fan as f32),
                 // A ordem na estrutura é versão, total, reservado, livre, usado.
                 vram: ((self.memory)(self.device, &mut memory) == 0)
                     .then_some((memory[4], memory[1])),
@@ -228,16 +254,17 @@ fn cpu_name() -> String {
 fn disks(
     idle: Vec<(String, f32)>,
     bytes: &[(String, f32)],
-    wanted: impl Fn(char) -> bool,
+    fixed: impl Fn(char) -> bool,
 ) -> Vec<Disk> {
     let mut list: Vec<Disk> = idle
         .into_iter()
         .filter_map(|(name, idle)| {
             let mut letters = name.split(' ').filter_map(|w| w.strip_suffix(':')?.chars().next());
             Some(Disk {
-                letter: letters.find(|&l| wanted(l))?,
+                letter: letters.find(|&l| fixed(l))?,
                 busy: (100.0 - idle).clamp(0.0, 100.0),
                 bytes_per_sec: bytes.iter().find(|(n, _)| *n == name).map_or(0.0, |(_, v)| *v),
+                space: None,
             })
         })
         .collect();
@@ -277,7 +304,8 @@ impl Metrics {
         metrics
     }
 
-    pub fn read(&self, cfg: &Config) -> Sample {
+    /// `network` é parte do nome da conexão a mostrar. Vazio escolhe a mais ativa.
+    pub fn read(&self, network: &str) -> Sample {
         let mut sample = Sample { gpu: self.nvml.as_ref().map(Nvml::read), ..Default::default() };
 
         let mut memory: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
@@ -293,35 +321,71 @@ impl Metrics {
         let cores = c.cpu.values();
         let percent = |v: f32| v.clamp(0.0, 100.0);
         sample.cpu = cores.iter().find(|(n, _)| n == "_Total").map(|(_, v)| percent(*v));
-        sample.busiest_core = cores
-            .iter()
-            .filter(|(n, _)| !n.contains("_Total"))
-            .map(|(_, v)| percent(*v))
-            .max_by(f32::total_cmp);
+        let mut numbered: Vec<((u32, u32), f32)> =
+            cores.iter().filter_map(|(n, v)| Some((core_number(n)?, percent(*v)))).collect();
+        numbered.sort_by_key(|(n, _)| *n);
+        sample.cores = numbered.into_iter().map(|(_, v)| v).collect();
         sample.cpu_mhz =
             c.cpu_base_mhz.total().zip(c.cpu_boost.total()).map(|(base, boost)| base * boost / 100.0);
-        sample.disks = disks(c.disk_idle.values(), &c.disk_bytes.values(), |letter| {
-            if cfg.discos.is_empty() {
-                unsafe { GetDriveTypeW(wide(&format!("{letter}:\\")).as_ptr()) == DRIVE_FIXED }
-            } else {
-                cfg.discos.iter().any(|d| d.starts_with([letter, letter.to_ascii_lowercase()]))
-            }
+        let root = |letter: char| wide(&format!("{letter}:\\"));
+        sample.disks = disks(c.disk_idle.values(), &c.disk_bytes.values(), |letter| unsafe {
+            GetDriveTypeW(root(letter).as_ptr()) == DRIVE_FIXED
         });
-        sample.net = busiest_network(c.received.values(), &c.sent.values(), &cfg.rede);
+        for disk in &mut sample.disks {
+            let (mut free, mut total) = (0, 0);
+            let path = root(disk.letter);
+            let ok = unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, null_mut()) };
+            disk.space = (ok != 0).then_some((free, total));
+        }
+        let received = c.received.values();
+        sample.net_names = received.iter().map(|(name, _)| name.clone()).collect();
+        sample.net = busiest_network(received, &c.sent.values(), network);
         sample
     }
 }
 
+/// "0,12" é o núcleo 12 do primeiro processador. "0,_Total" e "_Total" são somas.
+fn core_number(name: &str) -> Option<(u32, u32)> {
+    let (group, core) = name.split_once(',')?;
+    Some((group.parse().ok()?, core.parse().ok()?))
+}
+
+#[derive(Clone, Copy)]
 pub struct Clock {
     pub local: SYSTEMTIME,
+    /// Segundos desde 1970, no horário universal.
+    pub unix: f64,
     pub uptime_secs: u64,
 }
 
 pub fn clock() -> Clock {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     unsafe {
         let mut local = std::mem::zeroed();
         GetLocalTime(&mut local);
-        Clock { local, uptime_secs: GetTickCount64() / 1000 }
+        let unix = since.map_or(0.0, |d| d.as_secs_f64());
+        Clock { local, unix, uptime_secs: GetTickCount64() / 1000 }
+    }
+}
+
+impl Clock {
+    pub fn minute_of_day(&self) -> u32 {
+        u32::from(self.local.wHour) * 60 + u32::from(self.local.wMinute)
+    }
+
+    /// O mesmo dia, em outra hora.
+    pub fn at_minute(mut self, minute: u32) -> Clock {
+        self.unix += (f64::from(minute) - f64::from(self.minute_of_day())) * 60.0;
+        self.local.wHour = (minute / 60 % 24) as u16;
+        self.local.wMinute = (minute % 60) as u16;
+        self
+    }
+
+    /// Hora e minuto locais de um momento próximo deste.
+    pub fn local_time(&self, unix: f64) -> String {
+        let seconds = f64::from(self.minute_of_day()) * 60.0 + f64::from(self.local.wSecond);
+        let minute = ((seconds + unix - self.unix).rem_euclid(86_400.0) / 60.0) as u32;
+        format!("{:02}:{:02}", minute / 60, minute % 60)
     }
 }
 
@@ -348,10 +412,20 @@ mod tests {
         assert_eq!(
             disks(idle, &bytes, |l| l != 'F'),
             [
-                Disk { letter: 'C', busy: 12.0, bytes_per_sec: 5.0 },
-                Disk { letter: 'D', busy: 100.0, bytes_per_sec: 0.0 },
+                Disk { letter: 'C', busy: 12.0, bytes_per_sec: 5.0, space: None },
+                Disk { letter: 'D', busy: 100.0, bytes_per_sec: 0.0, space: None },
             ]
         );
+    }
+
+    #[test]
+    fn hora_simulada_fica_no_mesmo_dia() {
+        let now = clock();
+        let later = now.at_minute(20 * 60 + 5);
+        assert_eq!((later.local.wHour, later.local.wMinute, later.local.wDay), (20, 5, now.local.wDay));
+        assert_eq!(later.local_time(later.unix + 3600.0), "21:05");
+        assert_eq!(core_number("0,12"), Some((0, 12)));
+        assert_eq!(core_number("0,_Total"), None);
     }
 
     #[test]
@@ -368,12 +442,14 @@ mod tests {
     fn leituras_reais_fazem_sentido() {
         let metrics = Metrics::open();
         std::thread::sleep(std::time::Duration::from_millis(500));
-        let s = metrics.read(&Config::parse("").unwrap());
+        let s = metrics.read("");
         let (used, total) = s.ram.unwrap();
         assert!(used > 0 && used < total);
         assert!((0.0..=100.0).contains(&s.cpu.unwrap()));
         assert!((400.0..7000.0).contains(&s.cpu_mhz.unwrap()), "{:?}", s.cpu_mhz);
-        assert!(s.disks.iter().any(|d| d.letter == 'C'), "{:?}", s.disks);
+        assert!(!s.cores.is_empty() && s.cores.iter().all(|v| (0.0..=100.0).contains(v)));
+        let c = s.disks.iter().find(|d| d.letter == 'C').unwrap();
+        assert!(c.space.is_some_and(|(free, total)| free < total), "{c:?}");
         assert!(s.net.is_some());
     }
 }

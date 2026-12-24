@@ -1,0 +1,117 @@
+[
+  {
+    "id": "ceu",
+    "nome": "Céu vivo",
+    "descricao": "Hora em vidro, clima no canto e quatro medidores",
+    "tela": {
+      "nome": "Principal",
+      "quando": { "tipo": "sempre" },
+      "fundo": { "tipo": "ceu" },
+      "blocos": [
+        { "tipo": "relogio", "x": 0, "y": 0, "w": 14, "h": 7, "fundo": "nenhum" },
+        { "tipo": "clima", "x": 16, "y": 0, "w": 8, "h": 5 },
+        { "tipo": "anel", "x": 0, "y": 10, "w": 6, "h": 6, "dado": "cpu.uso", "titulo": "CPU" },
+        { "tipo": "anel", "x": 6, "y": 10, "w": 6, "h": 6, "dado": "gpu.uso", "titulo": "GPU" },
+        { "tipo": "anel", "x": 12, "y": 10, "w": 6, "h": 6, "dado": "gpu.temp", "titulo": "Temp.", "cor": "#FF9F5A" },
+        { "tipo": "anel", "x": 18, "y": 10, "w": 6, "h": 6, "dado": "ram.uso", "titulo": "RAM" }
+      ]
+    }
+  },
+  {
+    "id": "call",
+    "nome": "Na call",
+    "descricao": "Quem está na call do Discord e quem está falando",
+    "tela": {
+      "nome": "Na call",
+      "quando": { "tipo": "discord" },
+      "fundo": { "tipo": "ceu" },
+      "blocos": [
+        { "tipo": "call", "x": 0, "y": 0, "w": 24, "h": 10 },
+        { "tipo": "relogio", "x": 0, "y": 10, "w": 9, "h": 6 },
+        { "tipo": "anel", "x": 9, "y": 10, "w": 5, "h": 6, "dado": "cpu.uso", "titulo": "CPU" },
+        { "tipo": "anel", "x": 14, "y": 10, "w": 5, "h": 6, "dado": "gpu.uso", "titulo": "GPU" },
+        { "tipo": "anel", "x": 19, "y": 10, "w": 5, "h": 6, "dado": "gpu.temp", "titulo": "Temp.", "cor": "#FF9F5A" }
+      ]
+    }
+  },
+  {
+    "id": "jogo",
+    "nome": "Jogo",
+    "descricao": "Placa de vídeo e processador em destaque quando algo abre em tela cheia",
+    "tela": {
+      "nome": "Jogo",
+      "quando": { "tipo": "tela-cheia" },
+      "fundo": { "tipo": "ceu" },
+      "blocos": [
+        { "tipo": "resumo", "x": 0, "y": 0, "w": 12, "h": 9, "dado": "gpu.uso", "titulo": "GPU", "extras": ["gpu.temp", "gpu.watts"] },
+        { "tipo": "resumo", "x": 12, "y": 0, "w": 12, "h": 9, "dado": "cpu.uso", "titulo": "CPU", "extras": ["cpu.ghz", "cpu.nucleo"] },
+        { "tipo": "anel", "x": 0, "y": 9, "w": 6, "h": 7, "dado": "gpu.vram", "titulo": "VRAM", "extras": ["gpu.vram_usada"] },
+        { "tipo": "anel", "x": 6, "y": 9, "w": 6, "h": 7, "dado": "ram.uso", "titulo": "RAM", "extras": ["ram.usada"] },
+        { "tipo": "rede", "x": 12, "y": 9, "w": 12, "h": 4 },
+        { "tipo": "relogio", "x": 12, "y": 13, "w": 6, "h": 3, "data": false },
+        { "tipo": "clima", "x": 18, "y": 13, "w": 6, "h": 3 }
+      ]
+    }
+  },
+  {
+    "id": "completo",
+    "nome": "Tudo do PC",
+    "descricao": "Processador, vídeo, memórias, discos e rede em uma tela só",
+    "tela": {
+      "nome": "Tudo do PC",
+      "fundo": { "tipo": "ceu" },
+      "blocos": [
+        { "tipo": "relogio", "x": 0, "y": 0, "w": 6, "h": 2, "fundo": "nenhum", "letras_de_vidro": false, "data": false },
+        { "tipo": "texto", "x": 6, "y": 0, "w": 10, "h": 2, "fundo": "nenhum", "texto": "{data.curta}" },
+        { "tipo": "clima", "x": 17, "y": 0, "w": 7, "h": 2, "fundo": "nenhum" },
+        { "tipo": "resumo", "x": 0, "y": 2, "w": 12, "h": 7, "dado": "cpu.uso", "titulo": "CPU", "extras": ["cpu.ghz", "cpu.nucleo"] },
+        { "tipo": "resumo", "x": 12, "y": 2, "w": 12, "h": 7, "dado": "gpu.uso", "titulo": "GPU", "extras": ["gpu.temp", "gpu.watts"] },
+        { "tipo": "barra", "x": 0, "y": 9, "w": 12, "h": 3, "dado": "ram.uso", "titulo": "RAM", "extras": ["ram.usada"] },
+        { "tipo": "barra", "x": 12, "y": 9, "w": 12, "h": 3, "dado": "gpu.vram", "titulo": "VRAM", "extras": ["gpu.vram_usada"] },
+        { "tipo": "discos", "x": 0, "y": 12, "w": 12, "h": 4 },
+        { "tipo": "rede", "x": 12, "y": 12, "w": 12, "h": 4 }
+      ]
+    }
+  },
+  {
+    "id": "previsao",
+    "nome": "Previsão do dia",
+    "descricao": "Clima agora, próximas horas e o caminho do sol",
+    "tela": {
+      "nome": "Previsão",
+      "fundo": { "tipo": "ceu" },
+      "blocos": [
+        { "tipo": "relogio", "x": 0, "y": 0, "w": 12, "h": 7, "fundo": "nenhum" },
+        { "tipo": "clima", "x": 13, "y": 0, "w": 11, "h": 7 },
+        { "tipo": "previsao", "x": 0, "y": 11, "w": 15, "h": 5 },
+        { "tipo": "sol", "x": 15, "y": 11, "w": 9, "h": 5 }
+      ]
+    }
+  },
+  {
+    "id": "retrato",
+    "nome": "Porta-retrato",
+    "descricao": "Suas fotos se revezando, com a hora e a temperatura",
+    "tela": {
+      "nome": "Porta-retrato",
+      "fundo": { "tipo": "fotos", "fotos": [], "segundos": 60, "ambiente": true },
+      "blocos": [
+        { "tipo": "relogio", "x": 0, "y": 10, "w": 12, "h": 6, "fundo": "nenhum" },
+        { "tipo": "clima", "x": 17, "y": 13, "w": 7, "h": 3 }
+      ]
+    }
+  },
+  {
+    "id": "calmo",
+    "nome": "Só o essencial",
+    "descricao": "Hora bem grande e o céu lá fora",
+    "tela": {
+      "nome": "Só o essencial",
+      "fundo": { "tipo": "ceu" },
+      "blocos": [
+        { "tipo": "relogio", "x": 2, "y": 3, "w": 20, "h": 9, "fundo": "nenhum" },
+        { "tipo": "clima", "x": 8, "y": 13, "w": 8, "h": 3 }
+      ]
+    }
+  }
+]
